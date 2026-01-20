@@ -1,0 +1,207 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: postgres-perf-lab
+
+jobs:
+  # ============================================
+  # Unit & Integration Tests
+  # ============================================
+  test:
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: postgres_perf_lab
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Run E2E tests
+        env:
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: postgres_perf_lab
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: postgres
+        run: |
+          # Run Flyway migrations
+          docker run --rm --network host \
+            -v $(pwd)/migrations:/flyway/sql \
+            flyway/flyway:10 \
+            -url=jdbc:postgresql://localhost:5432/postgres_perf_lab \
+            -user=postgres -password=postgres \
+            migrate
+          
+          # Run E2E tests
+          npm run test:e2e
+
+      - name: Build application
+        run: npm run build
+
+  # ============================================
+  # Build & Push Docker Image
+  # ============================================
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tags }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image
+        id: meta
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          echo "tags=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+  # ============================================
+  # Deploy to Production
+  # ============================================
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: infra/package-lock.json
+
+      - name: Install CDK dependencies
+        working-directory: infra
+        run: npm ci
+
+      - name: Run Flyway migrations
+        run: |
+          DB_HOST=$(aws cloudformation describe-stacks \
+            --stack-name PostgresPerfLabDatabase \
+            --query 'Stacks[0].Outputs[?OutputKey==`DbEndpoint`].OutputValue' \
+            --output text)
+          
+          DB_SECRET=$(aws secretsmanager get-secret-value \
+            --secret-id postgres-perf-lab/db-credentials \
+            --query SecretString --output text)
+          
+          docker run --rm \
+            -v $(pwd)/migrations:/flyway/sql \
+            flyway/flyway:10 \
+            -url=jdbc:postgresql://${DB_HOST}:5432/postgres_perf_lab \
+            -user=$(echo $DB_SECRET | jq -r .username) \
+            -password=$(echo $DB_SECRET | jq -r .password) \
+            migrate
+
+      - name: Deploy CDK stacks
+        working-directory: infra
+        run: npm run deploy -- --require-approval never
+
+      - name: Force ECS deployment
+        run: |
+          aws ecs update-service \
+            --cluster PostgresPerfLabApi-Cluster* \
+            --service PostgresPerfLabApi-FargateService* \
+            --force-new-deployment
+
+  # ============================================
+  # Post-Deployment Smoke Tests
+  # ============================================
+  smoke-test:
+    needs: deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get ALB URL
+        id: get-url
+        run: |
+          ALB_URL=$(aws cloudformation describe-stacks \
+            --stack-name PostgresPerfLabApi \
+            --query 'Stacks[0].Outputs[?OutputKey==`ServiceUrl`].OutputValue' \
+            --output text)
+          echo "url=$ALB_URL" >> $GITHUB_OUTPUT
+
+      - name: Wait for deployment
+        run: sleep 60
+
+      - name: Run smoke tests
+        run: npx ts-node scripts/smoke-test.ts --url ${{ steps.get-url.outputs.url }}

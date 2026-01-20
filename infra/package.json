@@ -1,0 +1,24 @@
+{
+    "name": "postgres-perf-lab-infra",
+    "version": "1.0.0",
+    "bin": {
+        "infra": "bin/app.js"
+    },
+    "scripts": {
+        "build": "tsc",
+        "watch": "tsc -w",
+        "cdk": "cdk",
+        "deploy": "cdk deploy --all",
+        "destroy": "cdk destroy --all",
+        "synth": "cdk synth"
+    },
+    "dependencies": {
+        "aws-cdk-lib": "^2.170.0",
+        "constructs": "^10.4.2"
+    },
+    "devDependencies": {
+        "@types/node": "^22.10.0",
+        "typescript": "^5.7.0",
+        "aws-cdk": "^2.170.0"
+    }
+}

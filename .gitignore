@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Build
+dist/
+build/
+
+# Environment files (NEVER commit secrets)
+.env
+.env.local
+.env.development
+.env.production
+*.env
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Testing
+coverage/
+.nyc_output/
+
+# TypeScript
+*.tsbuildinfo
+
+# CDK
+infra/bin/
+infra/cdk.out/
+infra/node_modules/
+
+# Flyway
+flyway.local.conf
+
+# Docker
+docker-compose.override.yml
+
+# Temporary
+tmp/
+temp/
+*.tmp
+
+# Secrets (additional patterns)
+*.pem
+*.key
+*_rsa
+*.p12
+secrets.json
+credentials.json

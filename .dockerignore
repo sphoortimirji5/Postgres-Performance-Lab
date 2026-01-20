@@ -1,0 +1,43 @@
+# Dependencies
+node_modules
+npm-debug.log
+
+# Build output (we build inside Docker)
+dist
+
+# Git
+.git
+.gitignore
+
+# IDE
+.idea
+.vscode
+*.swp
+*.swo
+
+# Environment files (never include secrets in image)
+.env
+.env.*
+!.env.example
+
+# Documentation
+docs
+*.md
+!README.md
+
+# Tests
+test
+*.spec.ts
+coverage
+jest.config.js
+
+# Scripts (not needed in production image)
+scripts
+
+# Infrastructure
+infra
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose.yml
