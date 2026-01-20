@@ -17,11 +17,11 @@ CREATE TABLE members (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Performance indexes
-CREATE INDEX CONCURRENTLY idx_members_eligibility_id ON members(eligibility_id);
-CREATE INDEX CONCURRENTLY idx_members_enrollment_status ON members(enrollment_status);
-CREATE INDEX CONCURRENTLY idx_members_plan_code ON members(plan_code);
-CREATE INDEX CONCURRENTLY idx_members_created_at ON members(created_at);
+-- Standard indexes (not CONCURRENTLY for initial migration)
+CREATE INDEX idx_members_eligibility_id ON members(eligibility_id);
+CREATE INDEX idx_members_enrollment_status ON members(enrollment_status);
+CREATE INDEX idx_members_plan_code ON members(plan_code);
+CREATE INDEX idx_members_created_at ON members(created_at);
 
 COMMENT ON TABLE members IS 'Core member eligibility and enrollment data';
 COMMENT ON COLUMN members.eligibility_id IS 'Unique identifier for member eligibility';
